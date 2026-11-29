@@ -2,12 +2,12 @@
 const KEY = 'cs.v1', GK = 'eng.gkey';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const defaults = () => ({ tab: 'lib', done: {}, fav: {}, hist: [] });
+const defaults = () => ({ tab: 'lib', done: {}, fav: {}, hist: [], myq: {} });
 let S; try { S = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = defaults(); }
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const gkey = () => localStorage.getItem(GK) || '';
 const L = s => `<bdi dir="ltr" class="en">${esc(s)}</bdi>`;
-let ui = { cat: 'all', q: '', open: null, pr: null, busy: false, msg: '' };
+let ui = { dt: 'call', sub: null, qo: null, cat: 'all', q: '', open: null, pr: null, busy: false, msg: '' };
 function aiErr(e) {
   const m = String(e.message || e);
   const t = { NOKEY: 'حط مفتاح Gemini الأول من تبويب الإعدادات.', BADKEY: 'المفتاح مش مقبول. انسخه كامل من Google AI Studio.', QUOTA: 'خلصت الحصة المجانية دلوقتي. استنى شوية وجرب تاني.', NET: 'مفيش نت أو الخدمة مش مفتوحة من شبكتك.', MODEL: 'الموديل مش متاح بالمفتاح ده حاليا.', EMPTY: 'الرد جه غير مفهوم. جرب تاني.', NOAZ: 'حط مفتاح Azure والمنطقة الأول من الإعدادات.', BADAZ: 'مفتاح Azure أو المنطقة غلط.', NOMIC: 'المتصفح مش واخد إذن الميكروفون. اسمح له من إعدادات الموقع.', NOSPEECH: 'مسمعتش صوت واضح. قرّب من الميكروفون وجرب تاني.' }[m];
@@ -64,25 +64,48 @@ const TABS = [['lib', 'السيناريوهات'], ['top', 'الأكتر شيو�
 const sc = id => SC.find(x => x.id === id);
 function nav() { $('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join(''); }
 function line(kind, en, id) { return `<div class="sl"><div class="kd">${KIND[kind] || ''}</div><div class="ex st" dir="ltr">${esc(en.replace(/\[|\]/g, m => m))}</div><div class="row2"><button class="btn sec small" data-act="say" data-t="${esc(en.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' '))}">🔊 اسمع</button></div><div class="mut say"></div></div>`; }
+const GREET = ['a', "Thank you for calling [Company], my name is [Name]. How can I help you today?", 'ابدأ بتحية دافية وقول اسمك.'];
+const clean = t => t.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+const subsOf = id => (typeof SUBS !== 'undefined' && SUBS[id]) || [];
 function vLib() {
   const q = ui.q.toLowerCase();
   const list = SC.filter(s => (ui.cat === 'all' || s.cat === ui.cat) && (!q || (s.t + ' ' + s.ar).toLowerCase().includes(q)));
   return `<div class="card"><h2>مكتبة السيناريوهات (${SC.length})</h2><div class="note">ده تدريب عام على أفضل ممارسات خدمة العملاء. مش سياسة أي شركة. أي خطوة معتمدة على السياسة مكتوب جنبها "${POL}".</div>
   <input id="q" placeholder="دور على سيناريو" value="${esc(ui.q)}"><div class="chips" id="cats">${[['all', 'الكل']].concat(CATS).map(([k, n]) => `<button data-cat="${k}" class="${ui.cat === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
-  ${list.map(s => `<div class="card it" data-act="open" data-id="${s.id}"><div class="wh"><div><div class="en-t">${L(s.t)}</div><div class="mut">${esc(s.ar)}</div></div><div class="mut">${S.done[s.id] ? '✓' : ''} ${S.fav[s.id] ? '★' : ''}</div></div></div>`).join('') || '<div class="card mut">مفيش نتايج.</div>'}`;
+  <div class="grid">${list.map(s => { const n = subsOf(s.id).length; return `<div class="gc" data-act="open" data-id="${s.id}"><div class="em">${EMO[s.id] || '📞'}</div><div class="gt" dir="ltr">${esc(s.t)}</div><div class="mut">${esc(s.ar)}</div>${n ? `<div class="bdg">${n} حالات حسب السبب</div>` : ''}<div class="mut">${S.done[s.id] ? '✓' : ''} ${S.fav[s.id] ? '★' : ''}</div></div>`; }).join('')}</div>${list.length ? '' : '<div class="card mut">مفيش نتايج.</div>'}`;
+}
+function bub(who, en, tip) {
+  const me = who === 'a';
+  return `<div class="cb ${me ? 'ag' : 'cu'} sl"><div class="who">${me ? 'YOU (AGENT)' : 'CUSTOMER'}</div><button class="spk" data-act="say" data-t="${esc(clean(en))}">🔊</button><div class="tx" dir="ltr">${esc(en)}</div>${tip ? `<div class="tip">💡 ${esc(tip)}</div>` : ''}<div class="mut say"></div></div>`;
+}
+function qItem(q, a, k, open) {
+  return `<div class="card it qi" data-act="qo" data-id="${k}"><div class="wh"><div dir="ltr" class="en-t">${esc(q)}</div><div class="mut">${open ? '▲' : '▼'}</div></div>${open ? `<div class="ex st" dir="ltr">${esc(a)}</div><div class="row2"><button class="btn sec small" data-act="say" data-t="${esc(clean(a).replace(/تأكد من سياسة الشركة\.?/g, ''))}">🔊 اسمع</button></div><div class="mut say"></div>${/تأكد من سياسة/.test(a) ? '<div class="note warnc">⚠ ' + POL + ': الجزء ده بيعتمد على سياسة شركتك.</div>' : ''}` : ''}</div>`;
 }
 function vDetail(s) {
-  return `<button class="btn sec small" data-act="back">← رجوع</button>
-  <div class="card"><h2>${L(s.t)}</h2><div class="mut">${esc(s.ar)} · مزاج العميل: ${esc(s.mood)}</div>
-   <div class="row2"><button class="btn sec small" data-act="fav" data-id="${s.id}">${S.fav[s.id] ? '★ في المفضلة' : '☆ ضيف للمفضلة'}</button><button class="btn sec small" data-act="done" data-id="${s.id}">${S.done[s.id] ? '✓ اتدربت' : 'علّم إني اتدربت'}</button></div></div>
-  <div class="card"><h2>العميل بيقول</h2>${s.cust.map(c => `<div class="bubble" dir="ltr">${esc(c)}</div><div class="row2"><button class="btn sec small" data-act="say" data-t="${esc(c)}">🔊 اسمع</button></div><div class="mut say"></div>`).join('')}</div>
-  <div class="card"><h2>الهدف</h2><div>${esc(s.goal)}</div></div>
+  const F = FLOW[s.id] || {}, subs = subsOf(s.id), sub = ui.sub && subs.find(x => x.id === ui.sub);
+  const call = sub ? [GREET].concat(sub.call) : (F.call || null);
+  const qs = sub ? sub.qs : (F.qs || []);
+  const gq = sub ? (F.qs || []) : [];
+  const key = s.id + (sub ? ':' + sub.id : '');
+  const my = (S.myq[key] || []);
+  const tabs = [['call', 'Call Script'], ['qs', 'Customer Questions'], ['st', 'Order States'], ['tips', 'نصايح']];
+  let body = '';
+  if (ui.dt === 'call') body = call ? `<div class="card"><div class="mut">اتبع المكالمة خطوة بخطوة. الأقواس [ ] معناها حط المعلومة الحقيقية من النظام.</div></div><div class="chat">${call.map(c => bub(c[0], c[1], c[2])).join('')}</div>` : '<div class="card mut">مفيش سكريبت للموقف ده لسه.</div>';
+  else if (ui.dt === 'qs') body = `${sub ? '<div class="mut pad">أسئلة العميل في الحالة دي:</div>' : ''}${qs.map((x, i) => qItem(x[0], x[1], 'q' + i, ui.qo === 'q' + i)).join('')}${gq.length ? '<div class="mut pad">أسئلة عامة على الموقف:</div>' + gq.map((x, i) => qItem(x[0], x[1], 'g' + i, ui.qo === 'g' + i)).join('') : ''}${my.length ? '<div class="mut pad">أسئلتك:</div>' + my.map((x, i) => qItem(x[0], x[1], 'm' + i, ui.qo === 'm' + i) + `<button class="btn del small" data-act="delq" data-id="${i}">امسح السؤال ده</button>`).join('') : ''}
+   <form id="qForm" class="card addq"><h2>➕ أضف سؤال جديد / Add a question</h2><input name="q" placeholder="Customer question" dir="ltr"><textarea name="a" placeholder="Your reply" dir="ltr"></textarea><button class="btn">Save / حفظ</button></form>`;
+  else if (ui.dt === 'st') body = `${F.focus ? `<div class="card note">${esc(F.focus)}</div>` : ''}<div class="card"><h2>الحالات اللي ممكن تلاقيها</h2><div class="mut">الأسماء عامة، ممكن تختلف في نظام شغلك. ${POL}.</div></div>${(F.states || ST_ORDER).map(x => `<div class="card sl"><div class="en-t" dir="ltr">${esc(x[0])}</div><div class="mut">${esc(x[1])}</div><div class="ex st" dir="ltr">${esc(x[2])}</div><div class="row2"><button class="btn sec small" data-act="say" data-t="${esc(clean(x[2]))}">🔊 اسمع</button></div><div class="mut say"></div></div>`).join('')}`;
+  else body = `<div class="card"><h2>الهدف</h2><div>${esc(s.goal)}</div></div>
   <div class="card"><h2>الخطوات</h2><ol class="steps">${s.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>
-  <div class="card"><h2>تقول إيه (بالإنجليزي)</h2><div class="mut">الأقواس [ ] معناها حط المعلومة الحقيقية من النظام.</div>${s.script.map(([k, en]) => line(k, en)).join('')}</div>
   <div class="card good"><h2>اعمل</h2><ul>${s.dos.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
   <div class="card bad"><h2>متعملش</h2><ul>${s.donts.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
-  <div class="card warnc"><h2>⚠ ${POL}</h2><div class="mut">الحاجات دي بتعتمد على سياسة شركتك. ماعرفهاش، راجعها بنفسك:</div><ul>${s.pol.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
-  <button class="btn" data-act="prac" data-id="${s.id}">ابدأ تدريب على السيناريو ده</button>`;
+  <div class="card warnc"><h2>⚠ ${POL}</h2><div class="mut">الحاجات دي بتعتمد على سياسة شركتك:</div><ul>${s.pol.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+  return `<button class="btn sec small" data-act="back">← رجوع</button>
+  <div class="card"><h2>${EMO[s.id] || ''} ${L(s.t)}</h2><div class="mut">${esc(s.ar)} · مزاج العميل: ${esc(s.mood)}</div>
+   <div class="row2"><button class="btn sec small" data-act="fav" data-id="${s.id}">${S.fav[s.id] ? '★ في المفضلة' : '☆ ضيف للمفضلة'}</button><button class="btn sec small" data-act="done" data-id="${s.id}">${S.done[s.id] ? '✓ اتدربت' : 'علّم إني اتدربت'}</button></div></div>
+  ${subs.length ? `<div class="card"><h2>اختار السبب (${subs.length})</h2><div class="subs"><button data-act="sub" data-id="" class="${!sub ? 'on' : ''}">عام</button>${subs.map(x => `<button data-act="sub" data-id="${x.id}" class="${sub && sub.id === x.id ? 'on' : ''}">${esc(x.t)}<span class="mut"> · ${esc(x.ar)}</span></button>`).join('')}</div>${sub ? `<div class="note">${esc(sub.why)}</div>` : ''}</div>` : ''}
+  <div class="seg">${tabs.map(([k, n]) => `<button data-act="dt" data-id="${k}" class="${ui.dt === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+  ${body}
+  <button class="btn" data-act="prac" data-id="${s.id}" data-sub="${sub ? sub.id : ''}">ابدأ تدريب${sub ? ' على الحالة دي' : ' على السيناريو ده'}</button>`;
 }
 function vTop() {
   return `<div class="card"><h2>الأسئلة والشكاوى الأكتر شيوعا</h2><div class="note">مبنية على مصادر عامة بس (صفحات مساعدة، أدلة، مراجعات عامة). مفيش سياسة داخلية لأي شركة. الأرقام تقديرات من مدونات تجارية. أي خطوة معتمدة على السياسة عليها "${POL}".</div>${THEMES.map(t => `<div class="mut" style="margin-top:8px">${esc(t)}</div>`).join('')}</div>
@@ -117,7 +140,7 @@ async function sendReply() {
   const hist = p.msgs.map(m => (m.r === 'c' ? 'CUSTOMER: ' : 'AGENT: ') + m.t).join('\n');
   const last = p.turn + 1 >= 4;
   try {
-    const r = await gemini('Scenario: ' + s.t + '. Customer mood: ' + s.mood + '. The customer opened with: ' + s.cust[0] + '\nConversation so far:\n' + hist + '\n' + (last ? 'This was the agent\'s 4th reply: end the call naturally in the customer\'s voice and set done true with a short Egyptian Arabic summary of strengths and one thing to practice.' : 'Continue as the customer: react realistically to what the agent said; if the agent was vague or cold, stay a bit upset; if they were clear and kind, calm down.') + '\nReturn JSON {"customer":"next customer line (English)","good":"what was good in the agent reply, Egyptian Arabic, one short sentence","fix":"what to improve, Egyptian Arabic, one short sentence","better":"an improved version of the agent reply in natural American English","done":' + (last ? 'true' : 'false') + ',"summary":"Egyptian Arabic, only when done"}', PSYS);
+    const r = await gemini('Scenario: ' + s.t + '. Customer mood: ' + s.mood + '. The customer opened with: ' + p.open + (p.sub ? ' (cause: ' + p.sub + ')' : '') + '\nConversation so far:\n' + hist + '\n' + (last ? 'This was the agent\'s 4th reply: end the call naturally in the customer\'s voice and set done true with a short Egyptian Arabic summary of strengths and one thing to practice.' : 'Continue as the customer: react realistically to what the agent said; if the agent was vague or cold, stay a bit upset; if they were clear and kind, calm down.') + '\nReturn JSON {"customer":"next customer line (English)","good":"what was good in the agent reply, Egyptian Arabic, one short sentence","fix":"what to improve, Egyptian Arabic, one short sentence","better":"an improved version of the agent reply in natural American English","done":' + (last ? 'true' : 'false') + ',"summary":"Egyptian Arabic, only when done"}', PSYS);
     p.msgs[p.msgs.length - 1].fb = { good: r.good, fix: r.fix, better: r.better };
     p.turn++;
     if (r.customer) p.msgs.push({ r: 'c', t: r.customer });
@@ -126,7 +149,7 @@ async function sendReply() {
   } catch (e) { p.msgs.pop(); ui.msg = aiErr(e); }
   ui.busy = false; render();
 }
-function startPrac(id) { const s = sc(id); ui.pr = { sid: id, msgs: [{ r: 'c', t: s.cust[0] }], turn: 0, done: false }; S.tab = 'prac'; ui.open = null; ui.msg = ''; save(); render(); window.scrollTo(0, 0); }
+function startPrac(id, subId) { const s = sc(id); const sb = subId && subsOf(id).find(x => x.id === subId); const op = sb ? clean(sb.call[0][1]) : s.cust[0]; ui.pr = { sid: id, sub: sb ? sb.t : '', open: op, msgs: [{ r: 'c', t: op }], turn: 0, done: false }; S.tab = 'prac'; ui.open = null; ui.msg = ''; save(); render(); window.scrollTo(0, 0); }
 function mic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return;
   const r = new SR(); r.lang = 'en-US'; r.interimResults = false;
@@ -142,19 +165,24 @@ document.addEventListener('click', async e => {
   if (t.id === 'gDel') { localStorage.removeItem(GK); render(); return; }
   if (t.id === 'gTest') { $('#gMsg').textContent = '...'; try { const r = await gemini('Reply with JSON {"ok":true}'); $('#gMsg').textContent = r && r.ok ? '✓ المفتاح شغال.' : 'اتقبل لكن الرد غريب.'; } catch (x) { $('#gMsg').textContent = aiErr(x); } return; }
   const act = t.dataset.act;
-  if (act === 'open') { ui.open = t.dataset.id; render(); window.scrollTo(0, 0); return; }
+  if (act === 'open') { ui.sub = null; ui.dt = 'call'; ui.qo = null; ui.open = t.dataset.id; render(); window.scrollTo(0, 0); return; }
   if (act === 'topo') { if (e.target.closest('a,button')) return; ui.top = ui.top === +t.dataset.id ? null : +t.dataset.id; const y = window.scrollY; render(); window.scrollTo(0, y); return; }
-  if (act === 'back') { ui.open = null; render(); window.scrollTo(0, 0); return; }
+  if (act === 'sub') { ui.sub = t.dataset.id || null; ui.dt = 'call'; ui.qo = null; render(); return; }
+  if (act === 'dt') { ui.dt = t.dataset.id; ui.qo = null; render(); return; }
+  if (act === 'qo') { if (e.target.closest('a,button')) return; ui.qo = ui.qo === t.dataset.id ? null : t.dataset.id; const y = window.scrollY; render(); window.scrollTo(0, y); return; }
+  if (act === 'delq') { const k = ui.open + (ui.sub ? ':' + ui.sub : ''); (S.myq[k] = S.myq[k] || []).splice(+t.dataset.id, 1); save(); render(); return; }
+  if (act === 'back') { ui.sub = null; ui.dt = 'call'; ui.qo = null; ui.open = null; render(); window.scrollTo(0, 0); return; }
   if (act === 'fav') { S.fav[t.dataset.id] = !S.fav[t.dataset.id]; save(); render(); return; }
   if (act === 'done') { S.done[t.dataset.id] = !S.done[t.dataset.id]; save(); render(); return; }
   if (act === 'say') { const b = t.closest('.sl,.card,.note'); let el = b && b.querySelector('.say'); if (el && !el.id) el.id = 'sy' + Math.random().toString(36).slice(2, 8); return speak(t.dataset.t, el && el.id); }
-  if (act === 'prac') return startPrac(t.dataset.id);
+  if (act === 'prac') return startPrac(t.dataset.id, t.dataset.sub);
   if (act === 'pend') { ui.pr = null; render(); return; }
   if (act === 'send') return sendReply();
   if (act === 'mic') return mic();
 });
 document.addEventListener('input', e => { if (e.target.id === 'q') { ui.q = e.target.value; const y = e.target.selectionStart; render(); const q = $('#q'); q.focus(); q.setSelectionRange(y, y); } });
 document.addEventListener('submit', e => {
+  if (e.target.id === 'qForm') { e.preventDefault(); const q = e.target.q.value.trim(), r = e.target.a.value.trim(); if (q && r) { const k = ui.open + (ui.sub ? ':' + ui.sub : ''); (S.myq[k] = S.myq[k] || []).push([q, r]); save(); render(); } return; }
   if (e.target.id === 'gForm') { e.preventDefault(); const k = e.target.k.value.trim(); if (k) { localStorage.setItem(GK, k); render(); } }
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
