@@ -137,3 +137,5 @@ textarea{resize:vertical}
 .card.good{border-color:#2dd4a766}.card.bad{border-color:#f8717166}.card.warnc{border-color:#fbbf2488;background:#2a2410}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.chips button{font:inherit;font-size:13px;color:var(--tx);background:#0c1329;border:1px solid var(--line);border-radius:999px;padding:6px 12px}.chips button.on{border-color:var(--ac2);color:var(--ac2)}
 textarea{min-height:90px}
+
+.src{color:var(--ac2);font-size:12.5px}.note.warnc{background:#2a2410;border-color:#fbbf2466;margin-top:8px}
