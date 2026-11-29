@@ -1,0 +1,155 @@
+'use strict';
+const KEY = 'cs.v1', GK = 'eng.gkey';
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const defaults = () => ({ tab: 'lib', done: {}, fav: {}, hist: [] });
+let S; try { S = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = defaults(); }
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const gkey = () => localStorage.getItem(GK) || '';
+const L = s => `<bdi dir="ltr" class="en">${esc(s)}</bdi>`;
+let ui = { cat: 'all', q: '', open: null, pr: null, busy: false, msg: '' };
+function aiErr(e) {
+  const m = String(e.message || e);
+  const t = { NOKEY: 'حط مفتاح Gemini الأول من تبويب الإعدادات.', BADKEY: 'المفتاح مش مقبول. انسخه كامل من Google AI Studio.', QUOTA: 'خلصت الحصة المجانية دلوقتي. استنى شوية وجرب تاني.', NET: 'مفيش نت أو الخدمة مش مفتوحة من شبكتك.', MODEL: 'الموديل مش متاح بالمفتاح ده حاليا.', EMPTY: 'الرد جه غير مفهوم. جرب تاني.', NOAZ: 'حط مفتاح Azure والمنطقة الأول من الإعدادات.', BADAZ: 'مفتاح Azure أو المنطقة غلط.', NOMIC: 'المتصفح مش واخد إذن الميكروفون. اسمح له من إعدادات الموقع.', NOSPEECH: 'مسمعتش صوت واضح. قرّب من الميكروفون وجرب تاني.' }[m];
+  return t || 'حصلت مشكلة: ' + m.slice(0, 120);
+}
+
+// ---------- Gemini TTS ----------
+const TTS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+const audioCache = new Map(); let player = null;
+function pcmToWav(pcm, rate) {
+  const b = new ArrayBuffer(44 + pcm.byteLength), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + pcm.byteLength, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, pcm.byteLength, true);
+  new Uint8Array(b, 44).set(new Uint8Array(pcm)); return b;
+}
+async function geminiTTS(text) {
+  const key = gkey(); if (!key) throw new Error('NOKEY');
+  let lastErr;
+  for (const m of TTS) {
+    const body = { contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } } };
+    let r; try { r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) }); } catch (e) { throw new Error('NET'); }
+    if (r.status === 404) { lastErr = new Error('MODEL'); continue; }
+    if (r.status === 429) throw new Error('QUOTA');
+    if (r.status === 400 || r.status === 403) { const j = await r.json().catch(() => ({})); if (/API key|API_KEY|permission/i.test(JSON.stringify(j))) throw new Error('BADKEY'); lastErr = new Error('MODEL'); continue; }
+    if (!r.ok) { lastErr = new Error('HTTP' + r.status); continue; }
+    const j = await r.json();
+    const part = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).find(p => p.inlineData);
+    if (!part) { lastErr = new Error('EMPTY'); continue; }
+    const bin = atob(part.inlineData.data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    if (String.fromCharCode(...u.slice(0, 4)) === 'RIFF') return URL.createObjectURL(new Blob([u], { type: 'audio/wav' }));
+    const rm = /rate=(\d+)/.exec(part.inlineData.mimeType || ''); const rate = rm ? +rm[1] : 24000;
+    return URL.createObjectURL(new Blob([pcmToWav(u.buffer, rate)], { type: 'audio/wav' }));
+  }
+  throw lastErr || new Error('MODEL');
+}
+function browserSpeak(text) {
+  if (!('speechSynthesis' in window)) return false;
+  speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = 0.9;
+  const v = speechSynthesis.getVoices().find(x => x.lang === 'en-US'); if (v) u.voice = v; speechSynthesis.speak(u); return true;
+}
+async function speak(text, noteId) {
+  const note = noteId ? $('#' + noteId) : null; const say = t => { if (note) note.textContent = t; };
+  if (player) { try { player.pause(); } catch (e) { } }
+  if (!gkey()) { if (!browserSpeak(text)) say('مفيش صوت متاح.'); else say('صوت المتصفح (حط مفتاح Gemini لصوت أحسن).'); return; }
+  say('بجهز الصوت...');
+  try {
+    let url = audioCache.get(text); if (!url) { url = await geminiTTS(text); audioCache.set(text, url); }
+    player = new Audio(url); await player.play(); say('');
+  } catch (e) { if (browserSpeak(text)) say('صوت Gemini مش شغال (' + aiErr(e) + ') فشغلت صوت المتصفح.'); else say(aiErr(e)); }
+}
+
+
+const PSYS = 'You are a role-play partner and coach for an Egyptian Arabic speaker who works in customer service for online orders with American customers. You play the American CUSTOMER. Stay realistic, concise (1 to 3 sentences), natural American phrasing. Do not reveal company policy; the agent may not know it. After each agent reply, give coaching feedback in simple Egyptian Arabic colloquial, keeping English phrases in English. Judge only the quality of the agent reply: empathy, clarity, tone, grammar, not whether policy is right. Reply ONLY with JSON.';
+const TABS = [['lib', 'السيناريوهات'], ['emp', 'عبارات'], ['prac', 'تدريب'], ['me', 'الإعدادات']];
+const sc = id => SC.find(x => x.id === id);
+function nav() { $('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join(''); }
+function line(kind, en, id) { return `<div class="sl"><div class="kd">${KIND[kind] || ''}</div><div class="ex st" dir="ltr">${esc(en.replace(/\[|\]/g, m => m))}</div><div class="row2"><button class="btn sec small" data-act="say" data-t="${esc(en.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' '))}">🔊 اسمع</button></div><div class="mut say"></div></div>`; }
+function vLib() {
+  const q = ui.q.toLowerCase();
+  const list = SC.filter(s => (ui.cat === 'all' || s.cat === ui.cat) && (!q || (s.t + ' ' + s.ar).toLowerCase().includes(q)));
+  return `<div class="card"><h2>مكتبة السيناريوهات (${SC.length})</h2><div class="note">ده تدريب عام على أفضل ممارسات خدمة العملاء. مش سياسة أي شركة. أي خطوة معتمدة على السياسة مكتوب جنبها "${POL}".</div>
+  <input id="q" placeholder="دور على سيناريو" value="${esc(ui.q)}"><div class="chips" id="cats">${[['all', 'الكل']].concat(CATS).map(([k, n]) => `<button data-cat="${k}" class="${ui.cat === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+  ${list.map(s => `<div class="card it" data-act="open" data-id="${s.id}"><div class="wh"><div><div class="en-t">${L(s.t)}</div><div class="mut">${esc(s.ar)}</div></div><div class="mut">${S.done[s.id] ? '✓' : ''} ${S.fav[s.id] ? '★' : ''}</div></div></div>`).join('') || '<div class="card mut">مفيش نتايج.</div>'}`;
+}
+function vDetail(s) {
+  return `<button class="btn sec small" data-act="back">← رجوع</button>
+  <div class="card"><h2>${L(s.t)}</h2><div class="mut">${esc(s.ar)} · مزاج العميل: ${esc(s.mood)}</div>
+   <div class="row2"><button class="btn sec small" data-act="fav" data-id="${s.id}">${S.fav[s.id] ? '★ في المفضلة' : '☆ ضيف للمفضلة'}</button><button class="btn sec small" data-act="done" data-id="${s.id}">${S.done[s.id] ? '✓ اتدربت' : 'علّم إني اتدربت'}</button></div></div>
+  <div class="card"><h2>العميل بيقول</h2>${s.cust.map(c => `<div class="bubble" dir="ltr">${esc(c)}</div><div class="row2"><button class="btn sec small" data-act="say" data-t="${esc(c)}">🔊 اسمع</button></div><div class="mut say"></div>`).join('')}</div>
+  <div class="card"><h2>الهدف</h2><div>${esc(s.goal)}</div></div>
+  <div class="card"><h2>الخطوات</h2><ol class="steps">${s.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>
+  <div class="card"><h2>تقول إيه (بالإنجليزي)</h2><div class="mut">الأقواس [ ] معناها حط المعلومة الحقيقية من النظام.</div>${s.script.map(([k, en]) => line(k, en)).join('')}</div>
+  <div class="card good"><h2>اعمل</h2><ul>${s.dos.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+  <div class="card bad"><h2>متعملش</h2><ul>${s.donts.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+  <div class="card warnc"><h2>⚠ ${POL}</h2><div class="mut">الحاجات دي بتعتمد على سياسة شركتك. ماعرفهاش، راجعها بنفسك:</div><ul>${s.pol.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+  <button class="btn" data-act="prac" data-id="${s.id}">ابدأ تدريب على السيناريو ده</button>`;
+}
+function vEmp() {
+  return `<div class="card"><h2>جمل تعاطف وتهدئة</h2><div class="mut">تنفع في أي سيناريو.</div>${EMP.map(([en, ar]) => `<div class="sl"><div class="ex st" dir="ltr">${esc(en)}</div><div class="ar">${esc(ar)}</div><div class="row2"><button class="btn sec small" data-act="say" data-t="${esc(en)}">🔊 اسمع</button></div><div class="mut say"></div></div>`).join('')}</div>`;
+}
+function vPrac() {
+  const p = ui.pr;
+  if (!p) return `<div class="card"><h2>تدريب</h2><div class="mut">Gemini هيعمل دور العميل الأمريكي، وانت ترد بالإنجليزي. بعد كل رد هتاخد ملاحظات: إيه الكويس، إيه يتحسن، ورد أحسن. محتاج مفتاح Gemini.</div>${gkey() ? '' : '<div class="note">حط مفتاح Gemini من الإعدادات الأول (لو حاطه في تطبيق الإنجليزي هيشتغل هنا برضه).</div>'}</div>
+  ${SC.map(s => `<div class="card it" data-act="prac" data-id="${s.id}"><div class="wh"><div>${L(s.t)}<div class="mut">${esc(s.ar)}</div></div><div class="mut">ابدأ</div></div></div>`).join('')}`;
+  const s = sc(p.sid);
+  return `<button class="btn sec small" data-act="pend">← خروج من التدريب</button><div class="card"><h2>${L(s.t)}</h2><div class="mut">رد ${Math.min(p.turn + 1, 4)} من 4</div>
+  ${p.msgs.map(m => m.r === 'c' ? `<div class="bubble" dir="ltr">${esc(m.t)}</div>` : `<div class="bubble me" dir="ltr">${esc(m.t)}</div>${m.fb ? `<div class="note"><b>كويس:</b> ${esc(m.fb.good || '')}<br><b>يتحسن:</b> ${esc(m.fb.fix || '')}${m.fb.better ? '<br><b>رد أحسن:</b><div class="ex st" dir="ltr">' + esc(m.fb.better) + '</div><button class="btn sec small" data-act="say" data-t="' + esc(m.fb.better) + '">🔊 اسمع</button><div class="mut say"></div>' : ''}</div>` : ''}`).join('')}
+  ${p.done ? `<div class="note"><b>خلصنا.</b> ${esc(p.sum || '')}</div><button class="btn" data-act="prac" data-id="${s.id}">تدريب تاني</button>` : `<textarea id="prIn" dir="ltr" placeholder="Type your reply in English" ${ui.busy ? 'disabled' : ''}></textarea><div class="row2">${('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) ? '<button class="btn sec" data-act="mic">🎙 اتكلم</button>' : ''}<button class="btn" data-act="send" ${ui.busy ? 'disabled' : ''}>${ui.busy ? '...' : 'ابعت'}</button></div><div class="mut" id="prMsg">${esc(ui.msg)}</div>`}</div>`;
+}
+function vMe() {
+  return `<div class="card"><h2>مفتاح Gemini</h2><div class="mut">للتدريب والصوت. محفوظ على موبايلك بس، وبيتشارك مع تطبيق الإنجليزي لو حاطه هناك. اكتبه هنا في التطبيق بس، مش في الشات.</div>
+  <form id="gForm"><input name="k" type="password" placeholder="${gkey() ? '✓ محفوظ' : 'الصق المفتاح'}" autocomplete="off" dir="ltr"><button class="btn">احفظ</button></form><div class="row2">${gkey() ? '<button class="btn sec small" id="gTest">جرب المفتاح</button><button class="btn del" id="gDel">امسح</button>' : ''}</div><div class="mut" id="gMsg"></div></div>
+  <div class="card"><h2>عن التطبيق</h2><div class="mut">محتوى عام لأفضل الممارسات. مفيش فيه أي سياسة داخلية لأي شركة. دايما راجع سياسة شركتك. ردود التدريب من Gemini ممكن تغلط.</div></div>`;
+}
+function render() {
+  nav();
+  const open = S.tab === 'lib' && ui.open ? sc(ui.open) : null;
+  $('#app').innerHTML = open ? vDetail(open) : { lib: vLib, emp: vEmp, prac: vPrac, me: vMe }[S.tab]();
+}
+async function sendReply() {
+  const p = ui.pr, ta = $('#prIn'), t = (ta && ta.value || '').trim(); if (!t || ui.busy) return;
+  const s = sc(p.sid); p.msgs.push({ r: 'a', t }); ui.busy = true; ui.msg = 'بفكر في ردك...'; render();
+  const hist = p.msgs.map(m => (m.r === 'c' ? 'CUSTOMER: ' : 'AGENT: ') + m.t).join('\n');
+  const last = p.turn + 1 >= 4;
+  try {
+    const r = await gemini('Scenario: ' + s.t + '. Customer mood: ' + s.mood + '. The customer opened with: ' + s.cust[0] + '\nConversation so far:\n' + hist + '\n' + (last ? 'This was the agent\'s 4th reply: end the call naturally in the customer\'s voice and set done true with a short Egyptian Arabic summary of strengths and one thing to practice.' : 'Continue as the customer: react realistically to what the agent said; if the agent was vague or cold, stay a bit upset; if they were clear and kind, calm down.') + '\nReturn JSON {"customer":"next customer line (English)","good":"what was good in the agent reply, Egyptian Arabic, one short sentence","fix":"what to improve, Egyptian Arabic, one short sentence","better":"an improved version of the agent reply in natural American English","done":' + (last ? 'true' : 'false') + ',"summary":"Egyptian Arabic, only when done"}', PSYS);
+    p.msgs[p.msgs.length - 1].fb = { good: r.good, fix: r.fix, better: r.better };
+    p.turn++;
+    if (r.customer) p.msgs.push({ r: 'c', t: r.customer });
+    if (r.done || last) { p.done = true; p.sum = r.summary || ''; S.hist.push({ sid: p.sid, d: Date.now() }); S.hist = S.hist.slice(-50); save(); }
+    ui.msg = '';
+  } catch (e) { p.msgs.pop(); ui.msg = aiErr(e); }
+  ui.busy = false; render();
+}
+function startPrac(id) { const s = sc(id); ui.pr = { sid: id, msgs: [{ r: 'c', t: s.cust[0] }], turn: 0, done: false }; S.tab = 'prac'; ui.open = null; ui.msg = ''; save(); render(); window.scrollTo(0, 0); }
+function mic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return;
+  const r = new SR(); r.lang = 'en-US'; r.interimResults = false;
+  $('#prMsg').textContent = 'سامعك... اتكلم بالإنجليزي.';
+  r.onresult = e => { const t = $('#prIn'); t.value = (t.value + ' ' + e.results[0][0].transcript).trim(); $('#prMsg').textContent = 'راجع النص وعدّله لو لزم، وبعدين ابعت.'; };
+  r.onerror = () => { $('#prMsg').textContent = 'الميكروفون مش شغال. اكتب ردك.'; };
+  r.start();
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-tab],[data-act],[data-cat],#gTest,#gDel'); if (!t) return;
+  if (t.dataset.tab) { S.tab = t.dataset.tab; ui.open = null; save(); render(); window.scrollTo(0, 0); return; }
+  if (t.dataset.cat) { ui.cat = t.dataset.cat; render(); return; }
+  if (t.id === 'gDel') { localStorage.removeItem(GK); render(); return; }
+  if (t.id === 'gTest') { $('#gMsg').textContent = '...'; try { const r = await gemini('Reply with JSON {"ok":true}'); $('#gMsg').textContent = r && r.ok ? '✓ المفتاح شغال.' : 'اتقبل لكن الرد غريب.'; } catch (x) { $('#gMsg').textContent = aiErr(x); } return; }
+  const act = t.dataset.act;
+  if (act === 'open') { ui.open = t.dataset.id; render(); window.scrollTo(0, 0); return; }
+  if (act === 'back') { ui.open = null; render(); window.scrollTo(0, 0); return; }
+  if (act === 'fav') { S.fav[t.dataset.id] = !S.fav[t.dataset.id]; save(); render(); return; }
+  if (act === 'done') { S.done[t.dataset.id] = !S.done[t.dataset.id]; save(); render(); return; }
+  if (act === 'say') { const b = t.closest('.sl,.card,.note'); let el = b && b.querySelector('.say'); if (el && !el.id) el.id = 'sy' + Math.random().toString(36).slice(2, 8); return speak(t.dataset.t, el && el.id); }
+  if (act === 'prac') return startPrac(t.dataset.id);
+  if (act === 'pend') { ui.pr = null; render(); return; }
+  if (act === 'send') return sendReply();
+  if (act === 'mic') return mic();
+});
+document.addEventListener('input', e => { if (e.target.id === 'q') { ui.q = e.target.value; const y = e.target.selectionStart; render(); const q = $('#q'); q.focus(); q.setSelectionRange(y, y); } });
+document.addEventListener('submit', e => {
+  if (e.target.id === 'gForm') { e.preventDefault(); const k = e.target.k.value.trim(); if (k) { localStorage.setItem(GK, k); render(); } }
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+render();
