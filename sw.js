@@ -1,4 +1,4 @@
-const CACHE = 'cs-v33';
+const CACHE = 'cs-v34';
 const FILES = ['./', './index.html', './style.css', './app.js', './data.js', './common.js', './flow.js', './subs.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(FILES.map(f => c.add(new Request(f, { cache: 'reload' })).catch(() => {})))).then(() => self.skipWaiting()));
